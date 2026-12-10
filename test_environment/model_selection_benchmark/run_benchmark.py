@@ -517,7 +517,13 @@ def main():
         print(f"{s['model']:<18} | {s['mode']:<6} | {s['pass_rate_pct']:>5.1f}% | {tc['accuracy_pct']:>7.1f}% | {te['avg_accuracy_pct']:>7.1f}% | {p['avg_ttft_ms']:>7.1f}ms | {p['avg_tokens_per_sec']:>7.2f} t/s | {p['avg_total_latency_s']:>6.2f}s")
     print("======================================================================\n")
 
-    # Generate Full Markdown Report
+    # Generate Full Markdown Report (skip overwriting real reports during --dry-run unless custom output path is given)
+    default_md = os.path.join(os.path.dirname(__file__), "benchmark_report.md")
+    default_json = os.path.join(os.path.dirname(__file__), "benchmark_report.json")
+    if args.dry_run and args.output_md == default_md and args.output_json == default_json:
+        print("ℹ️  Dry-run complete (skipped overwriting benchmark_report.json / benchmark_report.md; pass --output-json/--output-md to save dry-run output).")
+        return
+
     timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     md_content = f"""# 📑 Comparative Benchmark Report: CPU-Bound SLMs
 **Execution Date:** {timestamp}  

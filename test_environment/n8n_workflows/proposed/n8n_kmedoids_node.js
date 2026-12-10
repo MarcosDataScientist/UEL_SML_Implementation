@@ -217,6 +217,27 @@ if (searchedTerm) {
 currentSession.turnCount = upstreamTurnCount;
 currentSession.updatedAt = Date.now();
 
+if (totalResults === 0) {
+  // Not found: clear lastTerm and clusters so failed search doesn't contaminate future turns
+  currentSession.lastTerm = null;
+  currentSession.clusters = null;
+  currentSession.turnCount = 0;
+  staticData.sessions[sessionId] = currentSession;
+
+  return [{
+    json: {
+      acao: 'nao_encontrado',
+      sessionId,
+      totalEncontrado: 0,
+      itens: [],
+      save_last_term: '',
+      save_turn_count: 0,
+      save_clusters_json: 'null',
+      output: 'Não encontrei esta despesa no banco de dados. Tente descrever de outra forma, como o tipo de material ou serviço.'
+    }
+  }];
+}
+
 if (totalResults <= 7) {
   // Pass-through: Few items, clear cluster state and return deterministic formatted table
   currentSession.clusters = null;

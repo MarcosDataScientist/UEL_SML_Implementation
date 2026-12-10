@@ -1,57 +1,60 @@
-# 🧭 02 — Embeddings, `K-Medoids` Clustering & Session Mini-Memory
+# 🧭 02 — `K-Medoids` Clustering & Session Mini-Memory
 
-Interactive validation notebook: [`../../notebooks/embeddings_kmedoids_silhouette_exploration.ipynb`](../../notebooks/embeddings_kmedoids_silhouette_exploration.ipynb).
+Exploratory notebook: [`../../notebooks/embeddings_kmedoids_silhouette_exploration.ipynb`](../../notebooks/embeddings_kmedoids_silhouette_exploration.ipynb).  
+Runtime JS modules: [`n8n_session_memory_router.js`](../../test_environment/n8n_workflows/proposed/n8n_session_memory_router.js) and [`n8n_kmedoids_node.js`](../../test_environment/n8n_workflows/proposed/n8n_kmedoids_node.js).
 
 ---
 
 ## 1. The 71k-Token Context Problem
-The `naturezadespesa` table contains **1,560 rows (~72,300 tokens)**. Broad user queries overflows Ollama's 4,096-token CPU context window:
 
-| Query | Matching Rows | Raw Tokens | Impact on CPU SLM |
+`naturezadespesa` joined with `subelementodetalhe` contains **1,560 records (~72,300 tokens)** (`1,557` base rows). The original production workflow queried PostgreSQL without a `LIMIT`, overflowing Ollama's **`num_ctx = 2048`** window on broad queries:
+
+| Query | Matching Rows | Raw Payload | Impact on CPU SLM |
 | :--- | :---: | :---: | :--- |
-| `"serviço"` | 225 rows | ~14,355 tokens | **3.5× context overflow** (25–40s prefill stall) |
-| `"material"` | 110 rows | ~5,143 tokens | **1.3× context overflow** |
-| `"equipamento"` | 67 rows | ~2,757 tokens | High TTFT latency & chat UI clutter |
+| `"serviço"` | 225 rows | ~14,355 tokens | Severe context overflow (>7× `num_ctx=2048`) |
+| `"material"` | 110 rows | ~5,143 tokens | >2.5× context overflow |
+| `"equipamento"` | 67 rows | ~2,757 tokens | Context overflow & chat clutter |
 
-Furthermore, simply truncating SQL at `LIMIT 10` causes **category redundancy** (e.g., 8 of the Top-10 results for `"serviço de manutenção"` belong to the same prefix, hiding valid IT or Public Works items ranked between 11 and 60).
+Naive `LIMIT 10` truncation fails too, because top-10 rows collapse onto one prefix and hide valid items ranked further down.
 
 ---
 
-## 2. Solution: Top-60 Retrieval + `K-Medoids` (PAM)
+## 2. Solution: `LIMIT 60` + In-Memory `K-Medoids` (PAM, $k = 4$)
 
 ![Workflow Architecture with K-Medoids](../assets/workflow_architecture_kmedoids.jpg)
 
-1. **Candidate Pool (`LIMIT 60`):** PostgreSQL retrieves the Top-60 items via `pgvector` Cosine Similarity (`1 - (embedding <=> q_vec)`) or `pg_trgm` (`similarity()` + `unaccent()`).
-2. **In-Memory `K-Medoids` in n8n (`< 15 ms`):**
-   - Computes the pairwise Cosine distance matrix $D_{ij} = 1 - \cos(v_i, v_j)$.
-   - Partitions results into $k = 4$ clusters (1st local Silhouette peak for chat disambiguation).
-   - **Why `K-Medoids` over `K-Means`:** Each cluster center (medoid) is an **actual database row** with a valid SEFA-PR code and description, eliminating a second SLM call to invent group titles ($H_{\text{rate}} = 0$).
+1. **Two-Tier Lexical Retrieval (`LIMIT 60`):** PostgreSQL ranks results with `pg_trgm` (`similarity()`), `unaccent()`, and exact/token-prefix matching (`similarity >= 0.25`).
+2. **In-Memory `K-Medoids` in n8n:**
+   - Computes pairwise **Jaccard lexical distance** between records in JavaScript (or Cosine distance when vector embeddings are present).
+   - If **$N \le 7$**, formats the Markdown table directly. If **$N > 7$**, partitions rows into **$k = 4$** clusters (`maxIter = 25`).
+   - **Zero hallucination ($H_{\text{rate}} = 0$):** Each cluster label is taken directly from its real representative database row (medoid) — no extra SLM call is needed.
+   - **Payload reduction:** **95.2% to 99.0%** reduction in simulation (`14,355` $\rightarrow$ `143` tokens on `"serviço"`, `< 31 ms`).
 
 ---
 
 ## 3. Multi-User Session Mini-Memory (`slm_session_memory`)
 
-To allow users to reply `"2"` or `"opção 2"` to expand a cluster without feeding history back into the SLM, state is persisted in PostgreSQL keyed by `session_id`:
+To handle follow-ups (`"2"`, `"nenhum corresponde"`, `"reiniciar"`) and short refinements without inflating Ollama's prompt, session state is stored in PostgreSQL keyed by `session_id` (**TTL: 15 min**, max **3** refinement turns):
 
 ```mermaid
 flowchart TD
-    In(["User Message + session_id"]) --> Load["Load Session Memory (PostgreSQL)<br>TTL: 15 min"]
+    In(["User Message + session_id"]) --> Load["Load slm_session_memory (TTL 15 min)"]
     Load --> Router{"Session Mini-Memory Router"}
-    
-    Router -->|"Greeting ('oi', 'bom dia')"| Out(["Instant Onboarding Reply<br>(~160 ms | 0 SLM tokens)"])
-    Router -->|"Cluster Choice ('1'..'4')"| Expand["Expand Saved Cluster Items<br>& Clear clusters_json"]
-    Router -->|"New Search Query"| SLM["Ollama Single-Turn Extractor<br>(~2.1s on Xeon CPU)"]
-    
-    SLM --> PG[("PostgreSQL Search<br>(LIMIT 60)")]
-    PG --> KM["K-Medoids Node (k=4)<br>• N <= 8: Direct List<br>• N > 8: 4 Medoid Options"]
-    
-    Expand --> Save["UPSERT slm_session_memory"]
-    KM --> Save
-    Save --> Out
+    Router -->|"Greeting / Help / 'reiniciar' / 'nenhum'"| Bypass["Direct Reply (0 SLM tokens)"]
+    Router -->|"Cluster Choice ('1'..'4')"| Expand["Expand Saved Cluster Items from Memory"]
+    Router -->|"New Search or Refinement"| SLM["Ollama Single-Turn (qwen2.5-budget:1.5b)"]
+    SLM --> Guard["SEFA Synonyms + Grounding Check"]
+    Guard --> PG[("PostgreSQL pg_trgm (LIMIT 60)")]
+    PG --> KM{"K-Medoids Node (k=4)"}
+    KM -->|"N <= 7"| Direct["Direct Table"]
+    KM -->|"N > 7"| Clusters["Save 4 Clusters to Memory & Show Options"]
+    Bypass --> Save["UPSERT slm_session_memory"]
+    Expand --> Save
+    Direct --> Save
+    Clusters --> Save
 ```
 
-### Benchmark on Home Lab (`homelab.local:5678`)
-- **Broad Query (`"serviço"` $\rightarrow$ 60 rows $\rightarrow$ 4 Medoids):** `2,175 ms` total.
-- **Cluster Selection (`"2"` $\rightarrow$ 17 items expanded from Postgres):** **`176 ms` total** (SLM bypassed, 12× faster).
-- **Multi-User Isolation:** Concurrent sessions (`User A` vs. `User B`) are isolated via primary key `session_id` in `slm_session_memory`.
-
+### Measured Performance (Intel Xeon E5-2640 v2)
+- **SEFA 17-query live suite:** **17/17** accuracy; **`1,074 ms`** average SLM+DB (`c=1`) and **`170 ms`** memory/code bypass (`c=4`).
+- **6-turn warm `/api/chat` benchmark (`memory_kmedoids_benchmark_report.json`):** **`836.21 ms`** SLM+DB vs. **`36.62 ms`** memory bypass (**22.8× faster**).
+- **Live Xeon verification (`2026-12-10`):** Cluster selection `"2"` expanded 23 real items from session memory in **`0.31 s`**.

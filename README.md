@@ -18,117 +18,82 @@
 
 ## 📌 Project Overview
 
-This applied research and university extension project, developed within the **Public Management Research Laboratory (LABGEP / NIGEP)** at the **State University of Londrina (UEL)**, aims to evaluate, benchmark, and fine-tune **Small Language Models (SLMs)** to serve as intelligent agents assisting public servants in preparing and adjusting the **Public Budget of the State of Paraná, Brazil**.
+Developed at the **Public Management Research Laboratory (LABGEP / NIGEP)** at the **State University of Londrina (UEL)**, this project migrates SEFA-PR public budget workflows from commercial cloud APIs to **on-premise, CPU-only Small Language Models (SLMs)**.
 
-### Real-World Constraints & Engineering Challenges
-1. **Strict CPU-Only Execution (Zero GPU Dependency)**: The target infrastructure consists of standard government workstations and legacy on-premise servers (e.g., Intel Xeon or standard desktop CPUs without dedicated AI accelerators). The inference pipeline must be lightweight and highly portable.
-2. **Data Sovereignty & Fiscal Privacy**: Public fiscal data and internal budgetary proposals must remain strictly on-premise. No sensitive queries are routed to commercial proprietary cloud APIs.
-3. **Zero Hallucination Tolerance ($H_{\text{rate}} = 0$)**: In public accounting (Brazilian Federal Law No. 4,320/1964 and State Budget Technical Manuals - MTO/PR), language models cannot invent non-existent budgetary actions, legal programs, or funding sources. The SLM is strictly responsible for intent recognition, canonical terminology normalization, and SQL search radical extraction, delegating deterministic verification to the database layer.
+- **100% CPU-Only (Zero GPU):** Sized for standard legacy servers (tested on Intel Xeon E5-2640 v2, 8 GB DDR3 RAM).
+- **Data Sovereignty:** No budget queries or public records leave the internal network.
+- **Zero Hallucination ($H_{\text{rate}} = 0$):** SQL workflows never let the SLM invent codes; the model classifies intent and normalizes search terms, while PostgreSQL (`pg_trgm` + `unaccent`) returns deterministic records.
 
 ---
 
 ## 🏗️ System Architecture
 
-The end-to-end architecture is structured into three decoupled layers:
-
-<div align="center">
-
 ![System Architecture](docs/assets/diagram_architecture.svg)
 
-</div>
-
-1. **Orchestration Layer (n8n)**:
-   - Ingests public servant requests through Webhooks and Chat Triggers.
-   - Manages multi-user conversational state via a PostgreSQL-backed Session Mini-Memory (`slm_session_memory`) and in-memory `K-Medoids` clustering.
-   - Dispatches structured database lookup tools (`Postgres Tool`).
-2. **Local CPU Inference Layer (Ollama / `llama.cpp`)**:
-   - Executes quantized SLMs in 4-bit block formats (**GGUF Q4_K_M**), vectorized via **AVX** CPU instruction sets.
-   - Categorizes incoming prompts (greetings, general accounting inquiries, or fiscal searches) and extracts singular, unaccented keywords and search stems (radicals).
-3. **Fiscal Database Layer (PostgreSQL 16)**:
-   - Stores official Paraná state budget registries: `acaoorcamentaria` (Budget Actions), `naturezadespesa` (Expense Categories), `fonte` (Funding Sources), `subfuncao` (Sub-functions), and budget amendment records (`dad`).
-   - Performs fuzzy lexical matching using the **`pg_trgm`** (trigram similarity) and **`unaccent`** extensions.
+1. **Orchestration (`n8n`):** Handles **all 6 active SEFA-PR workflows** (4 deterministic Wave 1 SQL workflows + 2 Wave 2 pilot workflows), pre-SLM bypass routers, lexical grounding checks, PostgreSQL Session Mini-Memory (`slm_session_memory`), and in-memory `K-Medoids` clustering.
+2. **Local Inference (`Ollama` / `llama.cpp`):** Runs the fine-tuned **`qwen2.5-budget:1.5b`** (`GGUF Q4_K_M`, `940 MiB` on disk) in single-turn `/api/chat` JSON mode (`num_ctx=2048`).
+3. **Database (`PostgreSQL 16`):** Queries official tables (`naturezadespesa`, `subelementodetalhe`, `acaoorcamentaria`, `funcao`, `subfuncao`, `fonte`, `grupofonte`, `exercicio`) via `pg_trgm` + `unaccent`, plus an optional `pgvector` sidecar for `>= 16 GB RAM` semantic evaluation.
 
 ---
 
 ## 📁 Repository Structure
 
-```
+```text
 .
-├── test_environment/               # 🧪 Containerized test environment and benchmark suite
-│   ├── docker-compose.yml          # Stack orchestration (Ollama, n8n, PostgreSQL)
-│   ├── Makefile                    # Lifecycle automation (make up, make pull-models, etc.)
-│   ├── sql/init.sql                # pg_trgm + unaccent extensions & official seed dataset
-│   ├── scripts/setup_models.sh     # Automated download and verification of SLM candidates
-│   ├── model_selection_benchmark/  # Candidate model screening for Fine-Tuning & workflow tests
-│   └── n8n_workflows/              # Workflows (legacy baseline & proposed Session Memory + K-Medoids)
-├── notebooks/                      # 📓 Jupyter notebooks (Embeddings, K-Medoids & Fine-Tuning)
-│   ├── embeddings_kmedoids_silhouette_exploration.ipynb
-│   └── fine_tuning/                # 🎯 QLoRA fine-tuning dataset, Colab notebook & Ollama Modelfile
-├── n8n_production_workflows/       # 🔄 Reference workflows exported from active production (SEFA-PR)
-├── docs/                           # 📄 Technical documentation and architecture diagrams
-│   ├── 01_fine_tuning/             # Model screening & QLoRA fine-tuning docs + PDF
-│   ├── 02_spec/                    # System architecture, K-Medoids & Session Memory specs + PDF
-│   ├── 03_diagrams/                # Editable Excalidraw & Draw.io diagrams
-│   └── assets/                     # Visual banners and SVG diagrams
-├── .gitignore                      # Git ignore specifications (context, .env, temporary files)
-└── README.md                       # This document
+├── deployment_plan/                # In-place production migration guide, DB/embedding decision & final params
+├── test_environment/               # Reproducible Docker stack, SQL seed & benchmark suites
+│   ├── docker-compose.yml          # Ollama, n8n, PostgreSQL, optional pgvector
+│   ├── Makefile                    # make up, register-finetuned, db-seed, test-memory, test-memory-live
+│   ├── sql/init.sql                # pg_trgm, unaccent, f_unaccent GIN indexes & slm_session_memory
+│   ├── model_selection_benchmark/  # CPU screening & live Expense Nature workflow benchmark
+│   ├── semantic_search/            # Optional pgvector Expense Nature semantic workflow (>= 16 GB RAM)
+│   ├── funcao_search/              # Função/Subfunção workflows (lexical pg_trgm & semantic pgvector arms)
+│   └── n8n_workflows/              # Baseline (legacy/) and 5 proposed CPU-only workflows (proposed/)
+├── notebooks/                      # K-Medoids notebook & QLoRA fine-tuning artifacts (Modelfile + dataset)
+├── n8n_production_workflows/       # Original 9 SEFA-PR production workflow exports
+├── docs/                           # Concise Markdown specs & editable Excalidraw/Draw.io diagrams
+└── README.md
 ```
 
 ---
 
-## 🎯 Candidate SLM Matrix in Evaluation
+## 🎯 Selected Model vs. Screened Candidates
 
-We focus on compact and intermediate SLM models selected to run smoothly within an **8 GB RAM** envelope:
+After screening 1B–3B `Q4_K_M` models on the Xeon CPU, **`qwen2.5:1.5b`** led in throughput (`13.06–13.33 t/s`) and search recall (`39.4%` zero-shot stem extraction vs. `0.0%` for `llama3.2:1b`, `~2×` faster than 3B models on DDR3) and was fine-tuned via QLoRA into **`qwen2.5-budget:1.5b`** (`940 MiB` GGUF, `~1.21–1.8 GiB` resident RAM, `12.8–13.0 t/s`).
 
-| Model | Parameters | Quantization (GGUF) | Benchmark Focus |
-| :--- | :---: | :---: | :--- |
-| **Llama 3.2** | 1B | ~1.3 GB | Minimal latency and smallest memory footprint |
-| **Llama 3.2** | 3B | ~2.0 GB | Balanced trade-off between reasoning and CPU throughput |
-| **Qwen 2.5** | 1.5B | ~1.0 GB | Superior instruction-following and Portuguese vocabulary |
-| **Qwen 2.5** | 3B | ~1.9 GB | High accuracy in structured parameter and JSON extraction |
-| **SmolLM2** | 1.7B | ~1.0 GB | Hugging Face academic baseline for compact models |
+See [`docs/01_fine_tuning/README.md`](docs/01_fine_tuning/README.md) and [`test_environment/model_selection_benchmark/README.md`](test_environment/model_selection_benchmark/README.md) for full benchmark tables.
 
 ---
 
-## 🚀 Quickstart: Running the Test Environment (Home Lab / Local Server)
+## 🚀 Quickstart (`test_environment/`)
 
-The test environment is fully containerized and can be launched on any Linux/Ubuntu server or local machine:
-
-### 1. Launch the Stack
 ```bash
 cd test_environment
+
+# 1. Start Ollama, PostgreSQL, and n8n
 make up
-```
-*Creates the shared `lab-network` bridge and boots Ollama (port 11434), PostgreSQL (port 5432), and n8n (port 5678) with healthchecks.*
 
-### 2. Download Recommended SLM Models
-```bash
-make pull-models
-```
+# 2. Register fine-tuned qwen2.5-budget:1.5b (requires notebooks/fine_tuning/unsloth.Q4_K_M.gguf)
+make register-finetuned
 
-### 3. Run Automated Benchmarks
-```bash
-# Benchmark against default model (Llama 3.2 1B)
-make test-direct
+# 3. Seed official schema + 1,560 Expense Nature rows
+make db-seed
 
-# Or test any other model in the matrix:
-make test-direct MODEL=qwen2.5:1.5b
-make test-direct MODEL=llama3.2:3b
+# 4. Verify offline Session Mini-Memory + K-Medoids simulation
+make test-memory
+
+# 5. Run live 6-turn benchmark against active n8n workflow
+make test-memory-live
 ```
 
-The benchmark runner records **Time-To-First-Token (TTFT)**, **Throughput ($T_{\text{gen}}$ tokens/s)**, and **Radical Accuracy** in [`test_environment/model_selection_benchmark/README.md`](test_environment/model_selection_benchmark/README.md).
+👉 For the complete production cutover runbook, database prerequisites, and per-workflow migration plan, see [`deployment_plan/README.md`](deployment_plan/README.md).
 
 ---
 
-## 👥 Project Team & Academic Affiliation
+## 👥 Project Team
 
-- **Marcos Vinicius Beregula** — *Undergraduate in Data Science & Artificial Intelligence (UEL)* | [GitHub](https://github.com/MarcosDataScientist)
-- **Guilherme Nascimento** — *Undergraduate in Data Science & Artificial Intelligence (UEL)*
-- **Prof. Dr. Daniel Kaster** — *Associate Professor, Program Coordinator & Project Advisor (UEL)*
+- **Marcos Vinicius Beregula** — *Data Science & Artificial Intelligence (UEL)* | [GitHub](https://github.com/MarcosDataScientist)
+- **Guilherme Nascimento** — *Data Science & Artificial Intelligence (UEL)*
+- **Prof. Dr. Daniel Kaster** — *Program Coordinator & Project Advisor (UEL / LABGEP)*
 
----
-
-## 📜 License
-
-This project is open-source and distributed under the [MIT](LICENSE) license.
-Developed for academic, research, and public interest purposes at the **State University of Londrina (UEL)**.
+License: [MIT](LICENSE).

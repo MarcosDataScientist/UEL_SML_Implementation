@@ -1,0 +1,316 @@
+{
+  "name": "Local AI Funding Source (Deterministic SLM + pg_trgm)",
+  "nodes": [
+    {
+      "parameters": {
+        "public": true,
+        "mode": "hostedChat",
+        "initialMessages": "Qual a Fonte, Grupo da Fonte ou Exercício? Digite o código, nome ou palavra-chave para localizar:\nExemplos: receitas, 1.544, 759, FUNDEB\n\nAparecerão todas as fontes que contenham o termo buscado.",
+        "options": {
+          "responseMode": "lastNode"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -720,
+        -120
+      ],
+      "id": "f1000001-0001-4000-8000-000000000001",
+      "name": "When chat message received",
+      "webhookId": "homelab-slm-fonte-chat"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fonte-recursos-local",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -720,
+        80
+      ],
+      "id": "f1000001-0002-4000-8000-000000000002",
+      "name": "Webhook",
+      "webhookId": "homelab-slm-fonte-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pre-SLM Deterministic Router for Funding Sources (AI Fonte)\n// Bypasses SLM completely for greetings, help, and numeric/code queries (0 ms SLM cost).\nconst rawInput = String($json.chatInput ?? $json.body?.message ?? $json.message ?? '').trim();\nconst sessionId = String($json.sessionId ?? $json.body?.sessionId ?? 'default-fonte-session').trim();\n\nconst GREETING_TEXT = `Qual a Fonte, Grupo da Fonte ou Exercício? Digite o código, nome ou palavra-chave para localizar:\nExemplos: receitas, 1.544, 759, FUNDEB\n\nAparecerão todas as fontes que contenham o termo buscado.`;\n\nconst norm = rawInput\n  .normalize('NFD')\n  .replace(/[\\u0300-\\u036f]/g, '')\n  .toLowerCase()\n  .trim();\n\nconst greetingRegex = /^(?:oi+|ola+|bom\\s+dia|boa\\s+tarde|boa\\s+noite|hello|hi|e\\s+ai|tudo\\s+bem|obrigad[oa]|valeu|ajuda|help|como\\s+funciona|como\\s+buscar)[!?\\s.,]*$/i;\n\nif (!norm || greetingRegex.test(norm)) {\n  return [{\n    json: {\n      session_id: sessionId,\n      user_input: rawInput,\n      route_to_slm: false,\n      execute_sql: false,\n      output: GREETING_TEXT,\n      text: GREETING_TEXT,\n    },\n  }];\n}\n\n// Direct code lookup: digits, dots, dashes, spaces (e.g., \"100\", \"250\", \"1.544\", \"fonte 101\")\nconst codeMatch = norm.match(/^(?:fonte\\s+|codigo\\s+)?([0-9][0-9.\\-]{1,12})$/);\nif (codeMatch) {\n  const rawCode = codeMatch[1];\n  const digitsOnly = rawCode.replace(/[^0-9]/g, '');\n  return [{\n    json: {\n      session_id: sessionId,\n      user_input: rawInput,\n      route_to_slm: false,\n      execute_sql: true,\n      termo_exibicao: rawCode,\n      termo1: digitsOnly,\n      termo2: rawCode,\n      termo3: digitsOnly,\n    },\n  }];\n}\n\nconst SYSTEM_PROMPT = `Você é o extrator de parâmetros de busca para Fontes de Recursos do orçamento público do Paraná (SEFA-PR).\nResponda SOMENTE com um objeto JSON válido no formato:\n{\"intencao\": \"busca\" | \"saudacao\" | \"duvida\", \"termo1\": \"<palavra>\", \"termo2\": \"<palavra>\", \"termo3\": \"<radical>\"}\n\nRegras:\n- \"saudacao\": apenas cumprimentos (\"oi\", \"bom dia\", \"obrigado\").\n- \"duvida\": apenas perguntas conceituais sobre o que é fonte de recurso ou como usar o assistente.\n- \"busca\": qualquer código, nome de fonte, grupo de fonte, exercício ou palavra-chave (ex: \"receitas\", \"tesouro\", \"saúde\", \"educação\", \"UEL\", \"FUNDEB\", \"100\", \"250\").\n- Para \"busca\":\n  - termo1: palavra principal (singular, minúsculas, sem acentos).\n  - termo2: segunda palavra relevante (singular, minúsculas, sem acentos); se não houver, repita termo1.\n  - termo3: primeiros 5 caracteres de termo1 (radical).\n  - Remova verbos e palavras funcionais (\"quero\", \"preciso\", \"buscar\", \"fonte\", \"de\", \"da\", \"do\", \"para\").\n- Para \"saudacao\" e \"duvida\", retorne termo1, termo2 e termo3 vazios.`;\n\nreturn [{\n  json: {\n    session_id: sessionId,\n    user_input: rawInput,\n    route_to_slm: true,\n    execute_sql: false,\n    ollama_body: {\n      model: 'qwen2.5-budget:1.5b',\n      messages: [\n        { role: 'system', content: SYSTEM_PROMPT },\n        { role: 'user', content: rawInput },\n      ],\n      stream: false,\n      format: 'json',\n      options: {\n        temperature: 0,\n        num_ctx: 2048,\n        num_predict: 120,\n      },\n      keep_alive: '30m',\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -420,
+        -20
+      ],
+      "id": "f1000001-0003-4000-8000-000000000003",
+      "name": "Pre-SLM Router & Prompt Builder"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-fonte-slm",
+              "leftValue": "={{ $json.route_to_slm }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -160,
+        -20
+      ],
+      "id": "f1000001-0004-4000-8000-000000000004",
+      "name": "IF: Route to SLM?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://ollama:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollama_body) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        100,
+        -140
+      ],
+      "id": "f1000001-0005-4000-8000-000000000005",
+      "name": "Ollama Single-Turn Extractor"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse SLM JSON response with deterministic grounding fallback (Zero Hallucination)\nconst routerData = $('Pre-SLM Router & Prompt Builder').first().json;\nconst userInput = String(routerData.user_input || '').trim();\n\nconst GREETING_TEXT = `Qual a Fonte, Grupo da Fonte ou Exercício? Digite o código, nome ou palavra-chave para localizar:\nExemplos: receitas, 1.544, 759, FUNDEB\n\nAparecerão todas as fontes que contenham o termo buscado.`;\n\nconst HELP_TEXT = `Fontes de Recursos identificam a origem do dinheiro público (Tesouro, vinculações constitucionais, receitas próprias ou convênios).\n\n${GREETING_TEXT}`;\n\nconst content = $json?.message?.content ?? $json?.response ?? $json?.output ?? '';\nconst raw = typeof content === 'string' ? content : JSON.stringify(content ?? '');\n\nlet parsed = null;\nconst first = raw.indexOf('{');\nconst last = raw.lastIndexOf('}');\nif (first !== -1 && last > first) {\n  try {\n    parsed = JSON.parse(raw.slice(first, last + 1));\n  } catch (e) {\n    parsed = null;\n  }\n}\n\nconst cleanToken = (val) =>\n  String(val || '')\n    .normalize('NFD')\n    .replace(/[\\u0300-\\u036f]/g, '')\n    .toLowerCase()\n    .replace(/[^a-z0-9.\\-\\s]/g, ' ')\n    .trim()\n    .split(/\\s+/)[0] || '';\n\nconst intencao = String(parsed?.intencao || 'busca')\n  .normalize('NFD')\n  .replace(/[\\u0300-\\u036f]/g, '')\n  .toLowerCase()\n  .trim();\n\nif (intencao === 'saudacao') {\n  return [{ json: { execute_sql: false, output: GREETING_TEXT, text: GREETING_TEXT } }];\n}\nif (intencao === 'duvida') {\n  return [{ json: { execute_sql: false, output: HELP_TEXT, text: HELP_TEXT } }];\n}\n\nconst STOPWORDS = new Set(['quero', 'preciso', 'buscar', 'pesquisar', 'consultar', 'fonte', 'fontes', 'recurso', 'recursos', 'de', 'da', 'do', 'das', 'dos', 'para', 'com', 'em', 'na', 'no', 'qual', 'quais', 'sobre']);\nconst fallbackTokens = userInput\n  .normalize('NFD')\n  .replace(/[\\u0300-\\u036f]/g, '')\n  .toLowerCase()\n  .replace(/[^a-z0-9.\\-\\s]/g, ' ')\n  .split(/\\s+/)\n  .filter((t) => t.length >= 2 && !STOPWORDS.has(t));\n\n\nconst isGrounded = (candidate, tokens) => {\n  if (!candidate || tokens.length === 0) return false;\n  if (/^[0-9.\\-]+$/.test(candidate)) {\n    return tokens.some((t) => t.includes(candidate) || candidate.includes(t));\n  }\n  const cPrefix = candidate.slice(0, Math.min(4, candidate.length));\n  return tokens.some((t) => {\n    const tPrefix = t.slice(0, Math.min(4, t.length));\n    return t.includes(cPrefix) || candidate.includes(tPrefix);\n  });\n};\n\nlet t1 = cleanToken(parsed?.termo1);\nlet t2 = cleanToken(parsed?.termo2);\nlet t3 = cleanToken(parsed?.termo3);\n\n// Grounding guard: reject any SLM-hallucinated token not anchored in user input\nif (!isGrounded(t1, fallbackTokens)) t1 = fallbackTokens[0] || cleanToken(userInput);\nif (!isGrounded(t2, fallbackTokens)) t2 = fallbackTokens[1] || t1;\nif (!isGrounded(t3, fallbackTokens)) t3 = t1.length > 5 ? t1.slice(0, 5) : t1;\n\nreturn [{\n  json: {\n    execute_sql: Boolean(t1),\n    termo_exibicao: userInput,\n    termo1: t1,\n    termo2: t2,\n    termo3: t3,\n    output: GREETING_TEXT,\n    text: GREETING_TEXT,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        360,
+        -140
+      ],
+      "id": "f1000001-0006-4000-8000-000000000006",
+      "name": "Parse SLM JSON & Grounding"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-fonte-sql",
+              "leftValue": "={{ $json.execute_sql }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        620,
+        -20
+      ],
+      "id": "f1000001-0007-4000-8000-000000000007",
+      "name": "IF: Execute SQL?"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH params AS (\n  SELECT\n    NULLIF(TRIM(unaccent(lower('{{ String($json.termo1 || \"\").replace(/'/g, \"''\") }}'))), '') AS t1,\n    NULLIF(TRIM(unaccent(lower('{{ String($json.termo2 || \"\").replace(/'/g, \"''\") }}'))), '') AS t2,\n    NULLIF(TRIM(unaccent(lower('{{ String($json.termo3 || \"\").replace(/'/g, \"''\") }}'))), '') AS t3\n),\nbase AS (\n  SELECT\n    f.codigofonte::text             AS codigo,\n    f.fonte::text                   AS nome_fonte,\n    f.marcadorfonte::text           AS marcador,\n    f.detalhamentofontemto::text    AS detalhamento_mto,\n    f.detalhamentofontesiafic::text AS detalhamento_siafic,\n    f.titulofonte::text             AS titulo,\n    unaccent(lower(concat_ws(' ',\n      f.fonte,\n      f.marcadorfonte,\n      f.tipodetfonte::text,\n      f.codigofonte::text,\n      f.titulofonte,\n      f.pertencetesouro::text,\n      f.exerciciofonte::text,\n      f.detalhamentofonte,\n      f.detalhamentofontemto,\n      f.detalhamentofontesiafic,\n      gf.codigogrupofonte::text,\n      gf.nomegrupofonte,\n      e.codigoexercicio::text,\n      e.nomeexercicio\n    ))) AS texto_busca\n  FROM fonte f\n  LEFT JOIN grupofonte gf ON gf.idgrupofonte = f.grupofonte_idgrupofonte\n  LEFT JOIN exercicio  e  ON e.idexercicio   = f.exercicio_idexercicio\n  WHERE\n    f.ativo = 1 AND f.excluido = 0\n    AND (e.idexercicio IS NULL OR (e.ativo = 1 AND e.excluido = 0))\n),\nscored AS (\n  SELECT\n    b.codigo,\n    b.nome_fonte,\n    b.marcador,\n    b.detalhamento_mto,\n    b.detalhamento_siafic,\n    b.titulo,\n    GREATEST(\n      COALESCE(similarity(b.texto_busca, p.t1), 0),\n      COALESCE(similarity(b.texto_busca, p.t2), 0),\n      COALESCE(similarity(b.texto_busca, p.t3), 0),\n      CASE WHEN p.t1 IS NOT NULL AND b.codigo ILIKE '%' || p.t1 || '%' THEN 1.0 ELSE 0 END,\n      CASE WHEN p.t1 IS NOT NULL AND b.texto_busca ILIKE '%' || p.t1 || '%' THEN 0.85 ELSE 0 END,\n      CASE WHEN p.t2 IS NOT NULL AND b.texto_busca ILIKE '%' || p.t2 || '%' THEN 0.70 ELSE 0 END,\n      CASE WHEN p.t3 IS NOT NULL AND LENGTH(p.t3) >= 4 AND b.texto_busca ILIKE '%' || p.t3 || '%' THEN 0.55 ELSE 0 END\n    ) AS score\n  FROM base b\n  CROSS JOIN params p\n  WHERE\n    (p.t1 IS NOT NULL AND (b.texto_busca ILIKE '%' || p.t1 || '%' OR b.texto_busca % p.t1 OR b.codigo ILIKE '%' || p.t1 || '%'))\n    OR (p.t2 IS NOT NULL AND (b.texto_busca ILIKE '%' || p.t2 || '%' OR b.texto_busca % p.t2))\n    OR (p.t3 IS NOT NULL AND LENGTH(p.t3) >= 4 AND b.texto_busca ILIKE '%' || p.t3 || '%')\n)\nSELECT\n  codigo              AS \"Código\",\n  nome_fonte          AS \"Nome da Fonte\",\n  marcador            AS \"Marcador\",\n  detalhamento_mto    AS \"Detalhamento MTO\",\n  detalhamento_siafic AS \"Detalhamento SIAFIC\",\n  titulo              AS \"Título\",\n  ROUND(score::numeric, 3) AS score\nFROM scored\nWHERE score > 0.05\nORDER BY score DESC, nome_fonte\nLIMIT 50;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        880,
+        -120
+      ],
+      "id": "f1000001-0008-4000-8000-000000000008",
+      "name": "Postgres Search (fonte)",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "homelab_postgres",
+          "name": "Postgres Home Lab"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deterministic formatter for Funding Sources (Zero Hallucination: H_rate = 0)\nconst rows = $input.all().map((item) => item.json).filter((r) => r && r['Código']);\nconst routerData = $('Pre-SLM Router & Prompt Builder').first().json;\nconst termo = String(routerData.termo_exibicao || routerData.user_input || '').trim();\n\nif (rows.length === 0) {\n  const msg = `Não encontrei nenhuma fonte para *${termo}*. Tente outro termo.\\nDeseja pesquisar outra fonte?`;\n  return [{ json: { output: msg, text: msg, total_rows: 0 } }];\n}\n\nconst blocks = rows.map((r) => [\n  '--------------------------------------------',\n  `Código da Fonte: ${r['Código'] ?? ''}`,\n  `Nome da Fonte: ${r['Nome da Fonte'] ?? ''}`,\n  `Detalhamento MTO: ${r['Detalhamento MTO'] ?? ''}`,\n  `Detalhamento SIAFIC: ${r['Detalhamento SIAFIC'] ?? ''}`,\n  `Título: ${r['Título'] ?? ''}`,\n  '--------------------------------------------',\n].join('\\n'));\n\nconst reply = `Encontrei as seguintes Fontes para *${termo}*:\\n${blocks.join('\\n')}\\n\\nDeseja pesquisar outra Fonte?`;\nreturn [{ json: { output: reply, text: reply, total_rows: rows.length } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        -120
+      ],
+      "id": "f1000001-0009-4000-8000-000000000009",
+      "name": "Format Funding Sources"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { output: $json.output, text: $json.text || $json.output } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        100
+      ],
+      "id": "f1000001-0010-4000-8000-000000000010",
+      "name": "Return Direct Reply"
+    }
+  ],
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Pre-SLM Router & Prompt Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Pre-SLM Router & Prompt Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pre-SLM Router & Prompt Builder": {
+      "main": [
+        [
+          {
+            "node": "IF: Route to SLM?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Route to SLM?": {
+      "main": [
+        [
+          {
+            "node": "Ollama Single-Turn Extractor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF: Execute SQL?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Single-Turn Extractor": {
+      "main": [
+        [
+          {
+            "node": "Parse SLM JSON & Grounding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse SLM JSON & Grounding": {
+      "main": [
+        [
+          {
+            "node": "IF: Execute SQL?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Execute SQL?": {
+      "main": [
+        [
+          {
+            "node": "Postgres Search (fonte)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Direct Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres Search (fonte)": {
+      "main": [
+        [
+          {
+            "node": "Format Funding Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [],
+  "id": "localFunding0001"
+}

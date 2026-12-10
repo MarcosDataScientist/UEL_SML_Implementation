@@ -1,0 +1,214 @@
+{
+  "name": "Local AI Annexes DAD (Ollama CPU SLM)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "anexos-dad-local",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -200,
+        0
+      ],
+      "id": "d3000001-0001-4000-8000-000000000001",
+      "name": "Webhook",
+      "webhookId": "homelab-slm-anexos-dad"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\nconst gerarNovo = body.gerarNovo === true;\nconst textosAtuais = body.contexto?.textos_atuais || {};\nconst message = String(body.message || 'Redija as justificativas DAD com base no contexto fornecido.').trim();\nconst contexto = body.contexto || {};\n\nconst SYSTEM_PROMPT = `Você é um assistente que redige justificativas para Dotação Adicional de Despesa (DAD) do governo do Paraná.\nGere 3 textos, cada um seguindo o modelo abaixo:\n\n1. esgotamento — adapte este modelo ao contexto:\n\"Conforme o art. 18 da Resolução SEFA 01/2026 e dentro da disponibilidade orçamentária existente, este ajuste representa o de menor impacto orçamentário possível, respeitando os limites e critérios estabelecidos para a execução da despesa no exercício.\"\n\n2. justificativa_despesa — adapte este modelo ao contexto (use APENAS os códigos e valores presentes no JSON fornecido; nunca invente números ou naturezas de despesa):\n\"A presente solicitação tem como objetivo viabilizar a adequação das naturezas de despesa, com acréscimo na Natureza de Despesa ..., mediante a redução da Natureza de Despesa ..., a fim de assegurar .... A medida é necessária para .... A transferência não implica aumento de despesa, tratando-se exclusivamente de adequação interna entre naturezas de despesa, preservando o equilíbrio orçamentário.\"\n\n3. responsabilizacao — devolva string vazia \"\", será substituído deterministicamente depois.\n\nResponda SOMENTE com um objeto JSON válido contendo exatamente as chaves: esgotamento, justificativa_despesa, responsabilizacao.`;\n\nreturn [{\n  json: {\n    ...body,\n    gerarNovo,\n    textosAtuais,\n    ollama_body: {\n      model: 'qwen2.5-budget:1.5b',\n      messages: [\n        { role: 'system', content: SYSTEM_PROMPT },\n        { role: 'user', content: `${message}\\n\\nDados da solicitação (JSON): ${JSON.stringify(contexto)}` },\n      ],\n      stream: false,\n      format: 'json',\n      options: {\n        temperature: 0.2,\n        num_ctx: 2048,\n        num_predict: 512,\n      },\n      keep_alive: '30m',\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        60,
+        0
+      ],
+      "id": "d3000001-0002-4000-8000-000000000002",
+      "name": "Parse Input & Build Ollama Request"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-gerar-novo",
+              "leftValue": "={{ $json.gerarNovo }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        320,
+        0
+      ],
+      "id": "d3000001-0003-4000-8000-000000000003",
+      "name": "IF: Generate New?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://ollama:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollama_body) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        580,
+        -120
+      ],
+      "id": "d3000001-0004-4000-8000-000000000004",
+      "name": "Ollama DAD Drafting"
+    },
+    {
+      "parameters": {
+        "jsCode": "const RESPONSABILIZACAO_PADRAO = `Declaramos que a despesa objeto da presente solicitação será efetivamente executada no exercício financeiro vigente, com a correspondente liquidação e pagamento previstos para ocorrer dentro do respectivo exercício.\nDeclaramos que a parcela correspondente aos exercícios subsequentes será alocada nas respectivas leis orçamentárias.\nResponsabilizo-me, por fim, pelas informações prestadas, sob pena de prática do crime previsto no art. 299, caput e parágrafo único, do Código Penal, e ato de improbidade administrativa, nos termos do art. 10, incisos IX e XI, da Lei Federal nº 8.429, de 2 de junho de 1992, sem prejuízo das demais sanções penais, administrativas e cíveis cabíveis.`;\n\nconst content = $json?.message?.content ?? $json?.text ?? $json?.output ?? '';\nlet raw = (typeof content === 'string' ? content : JSON.stringify(content ?? '')).trim();\nif (raw.startsWith('```')) {\n  raw = raw.replace(/^```json\\s*/i, '').replace(/```$/, '').trim();\n}\n\nlet parsed = null;\nconst first = raw.indexOf('{');\nconst last = raw.lastIndexOf('}');\nif (first !== -1 && last > first) {\n  try {\n    parsed = JSON.parse(raw.slice(first, last + 1));\n  } catch (e) {\n    parsed = null;\n  }\n}\n\nif (!parsed) {\n  throw new Error('Local SLM did not return valid DAD JSON: ' + raw);\n}\n\nreturn [{\n  json: {\n    esgotamento: String(parsed.esgotamento || ''),\n    justificativa_despesa: String(parsed.justificativa_despesa || ''),\n    responsabilizacao: RESPONSABILIZACAO_PADRAO,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        -120
+      ],
+      "id": "d3000001-0005-4000-8000-000000000005",
+      "name": "Parse JSON & Inject Standard Liability"
+    },
+    {
+      "parameters": {
+        "jsCode": "const RESPONSABILIZACAO_PADRAO = `Declaramos que a despesa objeto da presente solicitação será efetivamente executada no exercício financeiro vigente, com a correspondente liquidação e pagamento previstos para ocorrer dentro do respectivo exercício.\nDeclaramos que a parcela correspondente aos exercícios subsequentes será alocada nas respectivas leis orçamentárias.\nResponsabilizo-me, por fim, pelas informações prestadas, sob pena de prática do crime previsto no art. 299, caput e parágrafo único, do Código Penal, e ato de improbidade administrativa, nos termos do art. 10, incisos IX e XI, da Lei Federal nº 8.429, de 2 de junho de 1992, sem prejuízo das demais sanções penais, administrativas e cíveis cabíveis.`;\n\nreturn [{\n  json: {\n    esgotamento: $json.textosAtuais?.esgotamento || '',\n    justificativa_despesa: $json.textosAtuais?.justificativa_despesa || '',\n    responsabilizacao: RESPONSABILIZACAO_PADRAO,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        120
+      ],
+      "id": "d3000001-0006-4000-8000-000000000006",
+      "name": "Keep Existing Texts & Inject Liability"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "d3000001-0007-4000-8000-000000000007",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Input & Build Ollama Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Input & Build Ollama Request": {
+      "main": [
+        [
+          {
+            "node": "IF: Generate New?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Generate New?": {
+      "main": [
+        [
+          {
+            "node": "Ollama DAD Drafting",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Keep Existing Texts & Inject Liability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama DAD Drafting": {
+      "main": [
+        [
+          {
+            "node": "Parse JSON & Inject Standard Liability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse JSON & Inject Standard Liability": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep Existing Texts & Inject Liability": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [],
+  "id": "localAnnexDad001"
+}

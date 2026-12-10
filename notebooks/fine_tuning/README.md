@@ -20,7 +20,9 @@ Training and export files for the **Qwen 2.5 1.5B Instruct** model via **QLoRA (
 ### 1. Train in Google Colab
 1. Upload [`train_qwen_colab.ipynb`](train_qwen_colab.ipynb) to [Google Colab](https://colab.research.google.com/) and select **T4 GPU**.
 2. Upload `dataset_budget_qwen_1500.jsonl` to the Colab Files sidebar.
-3. Click **Runtime $\rightarrow$ Run all** (~10–12 minutes) to generate `unsloth.Q4_K_M.gguf` (~1.6 GB).
+3. Click **Runtime $\rightarrow$ Run all** (~10–12 minutes) to generate `unsloth.Q4_K_M.gguf` (`940 MiB` on disk).
+
+> **Note:** `*.gguf` binaries are excluded from Git via `.gitignore` due to repository size limits. Place `unsloth.Q4_K_M.gguf` inside `notebooks/fine_tuning/` before running `make register-finetuned` in `test_environment/`.
 
 ### 2. Register & Run in Ollama
 Place `unsloth.Q4_K_M.gguf` and [`Modelfile`](Modelfile) in the same folder and run:

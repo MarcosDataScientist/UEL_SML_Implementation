@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-11-05T03:20:23Z",
+  "timestamp": "2026-11-12T21:45:38Z",
   "webhook_url": "http://localhost:5678/webhook/natureza-despesa-memoria",
   "passed": 6,
   "total": 6,
-  "avg_slm_turn_latency_ms": 5096.36,
-  "avg_memory_turn_latency_ms": 176.84,
-  "speedup_factor": 28.8,
+  "avg_slm_turn_latency_ms": 836.21,
+  "avg_memory_turn_latency_ms": 36.62,
+  "speedup_factor": 22.8,
   "turns": [
     {
       "turn": 1,
@@ -14,7 +14,7 @@
       "expects_slm": true,
       "expected_action": "desambiguacao_kmedoids_salva_em_memoria",
       "actual_action": "desambiguacao_kmedoids_salva_em_memoria",
-      "latency_ms": 5891.05,
+      "latency_ms": 999.57,
       "passed": true
     },
     {
@@ -24,7 +24,7 @@
       "expects_slm": false,
       "expected_action": "expansao_cluster_direta",
       "actual_action": "expansao_cluster_direta",
-      "latency_ms": 199.92,
+      "latency_ms": 45.1,
       "passed": true
     },
     {
@@ -34,7 +34,7 @@
       "expects_slm": false,
       "expected_action": "expansao_cluster_direta",
       "actual_action": "expansao_cluster_direta",
-      "latency_ms": 173.01,
+      "latency_ms": 35.33,
       "passed": true
     },
     {
@@ -44,7 +44,7 @@
       "expects_slm": true,
       "expected_action": "exibicao_direta",
       "actual_action": "exibicao_direta",
-      "latency_ms": 4654.14,
+      "latency_ms": 823.58,
       "passed": true
     },
     {
@@ -54,7 +54,7 @@
       "expects_slm": true,
       "expected_action": "exibicao_direta",
       "actual_action": "exibicao_direta",
-      "latency_ms": 4743.88,
+      "latency_ms": 685.49,
       "passed": true
     },
     {
@@ -64,7 +64,7 @@
       "expects_slm": false,
       "expected_action": "contexto_reiniciado",
       "actual_action": "contexto_reiniciado",
-      "latency_ms": 157.6,
+      "latency_ms": 29.43,
       "passed": true
     }
   ]

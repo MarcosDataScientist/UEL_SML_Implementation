@@ -92,9 +92,9 @@ Tests the active production workflow deployed on n8n (`/webhook/natureza-despesa
 | :--- | :--- |
 | [**`run_benchmark.py`**](run_benchmark.py) | Candidate SLM screening runner (supports `--mode json`, `--mode tools`, and `--mode n8n`). |
 | [**`test_cases.json`**](test_cases.json) | 14 budgetary test cases (greetings, exact codes, fuzzy searches, normative rules, and out-of-domain refusals). |
-| **`benchmark_report.json`** | Raw JSON telemetry from the candidate model screening run. |
+| **`benchmark_report.json`** | Raw JSON telemetry snapshot *(note: the file committed on `2026-11-05` contains simulated `--dry-run` template output; verified real Intel Xeon hardware measurements are tabulated above and in [`../../docs/01_fine_tuning/README.md`](../../docs/01_fine_tuning/README.md))*. |
 | [**`run_memory_kmedoids_benchmark.py`**](run_memory_kmedoids_benchmark.py) | 6-turn end-to-end benchmark for the n8n Session Mini-Memory & `K-Medoids` workflow. |
-| **`memory_kmedoids_benchmark_report.json`** | Raw JSON results from the live Home Lab n8n workflow execution. |
+| **`memory_kmedoids_benchmark_report.json`** | Raw JSON results from live n8n workflow execution (`2026-11-12` warm `/api/chat` run: `836.21 ms` SLM+DB, `36.62 ms` memory bypass, `22.8×` speedup; `2026-11-05` Xeon baseline: `5,096 ms` / `176.8 ms`). |
 
 ---
 
